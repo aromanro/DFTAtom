@@ -2,6 +2,8 @@
 
 #define _USE_MATH_DEFINES
 #include <math.h>
+#include <algorithm>
+#include <cmath>
 
 namespace DFT
 {
@@ -14,15 +16,19 @@ namespace DFT
 		inline static double f(double zeta)
 		{
 			static const double mul = 1. / (2. * (pow(2., aThird) - 1.));
+			const double zp = std::max(0., 1. + zeta);
+			const double zm = std::max(0., 1. - zeta);
 
-			return mul * (pow(1. + zeta, 4. * aThird) + pow(1. - zeta, 4. * aThird) - 2.); // eq 5 from NIST
+			return mul * (pow(zp, 4. * aThird) + pow(zm, 4. * aThird) - 2.); // eq 5 from NIST
 		}
 
 		inline static double df(double zeta)
 		{
 			static const double mul = 2. / (3. * (pow(2., aThird) - 1.));
+			const double zp = std::max(0., 1. + zeta);
+			const double zm = std::max(0., 1. - zeta);
 
-			return mul * (pow(1. + zeta, aThird) - pow(1. - zeta, aThird)); // eq 5 from NIST
+			return mul * (std::cbrt(zp) - std::cbrt(zm)); // eq 5 from NIST
 		}
 	};
 
