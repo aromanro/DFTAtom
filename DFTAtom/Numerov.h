@@ -222,14 +222,11 @@ namespace DFT {
 				steps = static_cast<long int>(endPoint);
 			}
 
-			double position = 0;
-			double solution = 0;
-			double wprev = 0;
-
-			position += h;
-			solution = function.GetBoundaryValueZero(position, l);
+			double position = h;
+			double solution = function.GetBoundaryValueZero(position, l);
 			double funcVal = function(l, E, position, 1);
 			double w = (1 - h2p12 * funcVal) * solution;
+			double dw = w; // w(0) = 0
 
 			bool oldSgn = (solution > 0);
 			nodesCount = 0;
@@ -239,13 +236,8 @@ namespace DFT {
 
 			for (long int i = 2; i <= steps; ++i)
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-
+				advance(w, dw, solution, funcVal);
 				position = h * i;
-
-				wprev = w;
-				w = wnext;
-
 				funcVal = function(l, E, position, i);
 				solution = getU(w, funcVal);
 
@@ -295,12 +287,13 @@ namespace DFT {
 
 			double prevSol = solution;
 			double funcVal = function(l, E, position, steps);
-			double wprev = (1 - h2p12 * funcVal) * solution;
+			const double wprev = (1 - h2p12 * funcVal) * solution;
 
 			position -= h;
 			solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
+			double dw = w - wprev;
 
 			bool oldSgn = (solution > 0);
 			nodesCount = 0;
@@ -308,13 +301,8 @@ namespace DFT {
 			bool firstClassicalReturnPoint = false;
 			for (long int i = steps - 2; i > 0; --i)
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-
+				advance(w, dw, solution, funcVal);
 				position = h * i;
-
-				wprev = w;
-				w = wnext;
-
 				funcVal = function(l, E, position, i);
 				prevSol = solution;
 
@@ -374,22 +362,18 @@ namespace DFT {
 
 			double prevSol = solution;
 			double funcVal = function(l, E, position, steps);
-			double wprev = (1 - h2p12 * funcVal) * solution;
+			const double wprev = (1 - h2p12 * funcVal) * solution;
 
 			position -= h;
 			solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
+			double dw = w - wprev;
 
 			for (long int i = steps - 2; i > 0; --i)
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-
+				advance(w, dw, solution, funcVal);
 				position = h * i;
-
-				wprev = w;
-				w = wnext;
-
 				funcVal = function(l, E, position, i);
 				prevSol = solution;
 				solution = getU(w, funcVal);
@@ -437,25 +421,20 @@ namespace DFT {
 			double position = startPoint;
 			double solution = function.GetBoundaryValueFar(position, E);
 			Psi[steps] = solution;
-			double prevSol = solution;
 			double funcVal = function(l, E, position, steps);
-			double wprev = (1 - h2p12 * funcVal) * solution;
+			const double wprev = (1 - h2p12 * funcVal) * solution;
 
 			position -= h;
 			Psi[static_cast<size_t>(steps) - 1] = solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
+			double dw = w - wprev;
 
 			matchPoint = 2;
 			for (long int i = steps - 2; i > 0; --i)
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-
+				advance(w, dw, solution, funcVal);
 				position = h * i;
-
-				wprev = w;
-				w = wnext;
-
 				funcVal = function(l, E, position, i);
 				Psi[i] = solution = getU(w, funcVal);
 
@@ -467,36 +446,26 @@ namespace DFT {
 				}
 			}
 
-			position = 0;
-			prevSol = Psi[0] = solution = 0;
-			wprev = 0;
+			// Preserve the inward value even when the match is at the first node.
+			const double inwardMatch = Psi[matchPoint];
 
-			position += h;
+			// Start a new outward sweep from w(0) = 0.
+			Psi[0] = 0.;
+			position = h;
 			Psi[1] = solution = function.GetBoundaryValueZero(position, l);
 			funcVal = function(l, E, position, 1);
 			w = (1 - h2p12 * funcVal) * solution;
+			dw = w;
 
-			for (long int i = 2; i < matchPoint; ++i)
+			for (long int i = 2; i <= matchPoint; ++i)
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-
+				advance(w, dw, solution, funcVal);
 				position = h * i;
-
-				wprev = w;
-				w = wnext;
-
 				funcVal = function(l, E, position, i);
 				Psi[i] = solution = getU(w, funcVal);
 			}
 
-			w = 2. * w - wprev + h2 * solution * funcVal;
-			position = h * matchPoint;
-			funcVal = function(l, E, position, matchPoint);
-			solution = getU(w, funcVal);
-
-			const double factor = solution / Psi[matchPoint];
-
-			Psi[matchPoint] = solution;
+			const double factor = Psi[matchPoint] / inwardMatch;
 			for (long int i = matchPoint + 1; i < size; ++i)
 				Psi[i] *= factor;
 
@@ -506,6 +475,14 @@ namespace DFT {
 		NumerovFunction function;
 
 	private:
+		// Carry the first difference in the direction of the sweep. Adding
+		// the small curvature term to dw preserves precision on fine grids.
+		inline void advance(double& w, double& dw, double solution, double funcVal) const
+		{
+			dw += h2 * solution * funcVal;
+			w += dw;
+		}
+
 		// 2.13
 		inline double getU(double w, double funcVal) const
 		{
