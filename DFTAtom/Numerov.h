@@ -1,5 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace DFT {
@@ -203,24 +207,7 @@ namespace DFT {
 
 		inline void SolveSchrodingerCountNodesFromNucleus(double endPoint, unsigned int l, double E, long int steps, long int nodesLimit, int& nodesCount)
 		{
-			if (NumerovFunction::IsUniform())
-			{
-				h = endPoint / steps;
-				h2 = h * h;
-				h2p12 = h2 / 12.;
-
-				endPoint = std::min(endPoint, function.GetMaxRadius(E, steps));
-				steps = static_cast<long int>(endPoint / h);
-			}
-			else
-			{
-				h = 1;
-				h2 = 1;
-				h2p12 = 1. / 12.;
-
-				endPoint = std::min(endPoint, function.GetMaxRadiusIndex(E, steps, 1));
-				steps = static_cast<long int>(endPoint);
-			}
+			steps = prepareGrid(endPoint, E, steps);
 
 			double position = h;
 			double solution = function.GetBoundaryValueZero(position, l);
@@ -263,33 +250,16 @@ namespace DFT {
 
 		inline void SolveSchrodingerCountNodes(double startPoint, unsigned int l, double E, long int steps, long int nodesLimit, int& nodesCount)
 		{
-			if (NumerovFunction::IsUniform())
-			{
-				h = startPoint / steps;
-				h2 = h * h;
-				h2p12 = h2 / 12.;
+			steps = prepareGrid(startPoint, E, steps);
 
-				startPoint = std::min(startPoint, function.GetMaxRadius(E, steps));
-				steps = static_cast<long int>(startPoint / h);
-			}
-			else
-			{
-				h = 1;
-				h2 = 1;
-				h2p12 = 1. / 12.;
-
-				startPoint = std::min(startPoint, function.GetMaxRadiusIndex(E, steps, 1));
-				steps = static_cast<long int>(startPoint);
-			}
-
-			double position = startPoint;
+			double position = h * steps;
 			double solution = function.GetBoundaryValueFar(position, E);
 
 			double prevSol = solution;
 			double funcVal = function(l, E, position, steps);
 			const double wprev = (1 - h2p12 * funcVal) * solution;
 
-			position -= h;
+			position = h * (steps - 1);
 			solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
@@ -338,33 +308,16 @@ namespace DFT {
 
 		inline double SolveSchrodingerSolutionInZero(double startPoint, unsigned int l, double E, long int steps)
 		{
-			if (NumerovFunction::IsUniform())
-			{
-				h = startPoint / steps;
-				h2 = h * h;
-				h2p12 = h2 / 12.;
+			steps = prepareGrid(startPoint, E, steps);
 
-				startPoint = std::min(startPoint, function.GetMaxRadius(E, steps));
-				steps = static_cast<long int>(startPoint / h);
-			}
-			else
-			{
-				h = 1;
-				h2 = 1;
-				h2p12 = 1. / 12.;
-
-				startPoint = std::min(startPoint, function.GetMaxRadiusIndex(E, steps, 1));
-				steps = static_cast<long int>(startPoint);
-			}
-
-			double position = startPoint;
+			double position = h * steps;
 			double solution = function.GetBoundaryValueFar(position, E);
 
 			double prevSol = solution;
 			double funcVal = function(l, E, position, steps);
 			const double wprev = (1 - h2p12 * funcVal) * solution;
 
-			position -= h;
+			position = h * (steps - 1);
 			solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
@@ -386,45 +339,18 @@ namespace DFT {
 
 		inline std::vector<double> SolveSchrodingerMatchSolutionCompletely(double startPoint, unsigned int l, double E, long int steps, long int& matchPoint)
 		{
-			const long int highLimit = steps + 1;
-			std::vector<double> Psi(highLimit);
+			const long int fullSteps = steps;
+			steps = prepareGrid(startPoint, E, steps);
+			// Leave the unused tail at zero on the original density grid.
+			std::vector<double> Psi(fullSteps + 1, 0.);
 
-			if (NumerovFunction::IsUniform())
-			{
-				h = startPoint / steps;
-				h2 = h * h;
-				h2p12 = h2 / 12.;
-
-				startPoint = std::min(startPoint, function.GetMaxRadius(E, steps));
-				steps = static_cast<long int>(startPoint / h);
-			}
-			else
-			{
-				h = 1;
-				h2 = 1;
-				h2p12 = 1. / 12.;
-
-				startPoint = std::min(startPoint, function.GetMaxRadiusIndex(E, steps, 1));
-				steps = static_cast<long int>(startPoint);
-			}
-
-			for (long int i = steps + 1; i < highLimit; ++i)
-				Psi[i] = 0;
-
-			h = startPoint / steps;
-			h2 = h * h;
-			h2p12 = h2 / 12.;
-
-			const long int size = steps + 1;
-
-
-			double position = startPoint;
+			double position = h * steps;
 			double solution = function.GetBoundaryValueFar(position, E);
 			Psi[steps] = solution;
 			double funcVal = function(l, E, position, steps);
 			const double wprev = (1 - h2p12 * funcVal) * solution;
 
-			position -= h;
+			position = h * (steps - 1);
 			Psi[static_cast<size_t>(steps) - 1] = solution = function.GetBoundaryValueFar(position, E);
 			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
 			double w = (1 - h2p12 * funcVal) * solution;
@@ -466,7 +392,7 @@ namespace DFT {
 			}
 
 			const double factor = Psi[matchPoint] / inwardMatch;
-			for (long int i = matchPoint + 1; i < size; ++i)
+			for (long int i = matchPoint + 1; i <= steps; ++i)
 				Psi[i] *= factor;
 
 			return Psi;
@@ -475,6 +401,34 @@ namespace DFT {
 		NumerovFunction function;
 
 	private:
+		// The potential and the density use the original grid. Truncation can
+		// discard whole intervals, but must never rescale the retained ones.
+		inline long int prepareGrid(double endPoint, double E, long int steps)
+		{
+			if (steps < 2)
+				throw std::invalid_argument("Numerov integration needs at least two intervals.");
+
+			if (NumerovFunction::IsUniform())
+			{
+				h = endPoint / steps;
+				const double cutoff = E == 0. ? endPoint : function.GetMaxRadius(E, steps);
+				if (cutoff < endPoint)
+					steps = static_cast<long int>(cutoff / h);
+			}
+			else
+			{
+				h = 1.;
+				steps = static_cast<long int>(std::min(endPoint, function.GetMaxRadiusIndex(E, steps, h)));
+			}
+
+			// The inward recurrence needs two nonzero radii for its boundary values.
+			if (steps < 2)
+				throw std::invalid_argument("Grid too coarse for the Numerov integration cutoff.");
+			h2 = h * h;
+			h2p12 = h2 / 12.;
+			return steps;
+		}
+
 		// Carry the first difference in the direction of the sweep. Adding
 		// the small curvature term to dw preserves precision on fine grids.
 		inline void advance(double& w, double& dw, double solution, double funcVal) const
