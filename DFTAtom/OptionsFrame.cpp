@@ -140,7 +140,7 @@ void OptionsFrame::CreateControls()
 	box->AddSpacer(5);
 
 	wxArrayString choices;
-	choices.Add("LSD");
+	choices.Add("LDA");
 	choices.Add("LSDA");
 	wxRadioBox* m_radioBox = new wxRadioBox(this, ID_METHOD, "Method", wxDefaultPosition, wxDefaultSize, choices, 2, wxRA_VERTICAL);
 	box->Add(m_radioBox, 0, wxALIGN_CENTER_VERTICAL, 5);
@@ -168,7 +168,7 @@ void OptionsFrame::CreateControls()
 	DeltaCtrl->SetValidator(dblVal2);
 
 	wxFloatingPointValidator<double> dblVal3(&options.alpha);
-	dblVal3.SetRange(0, 1);
+	dblVal3.SetRange(0, 0.99); // A weight of 1 freezes the old density.
 	dblVal3.SetPrecision(2);
 	AlphaCtrl->SetValidator(dblVal3);
 

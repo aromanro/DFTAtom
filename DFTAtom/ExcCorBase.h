@@ -4,6 +4,7 @@
 #include <math.h>
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace DFT
 {
@@ -12,6 +13,13 @@ namespace DFT
 	{
 	protected:
 		static constexpr double aThird = 1. / 3.;
+
+		static double CheckedDensity(double density)
+		{
+			if (!std::isfinite(density))
+				throw std::domain_error("Non-finite electron density in exchange-correlation calculation.");
+			return std::max(0., density);
+		}
 
 		inline static double f(double zeta)
 		{

@@ -3,6 +3,8 @@
 #include <vector>
 #include <algorithm>
 #include <fstream>
+#include <cmath>
+#include <stdexcept>
 
 #include "PoissonSolver.h"
 
@@ -12,6 +14,69 @@
 #include "ExcCor.h"
 
 #include "DFTAtom.h"
+
+namespace
+{
+	class SCFIteration
+	{
+	public:
+		SCFIteration(double initialAlpha, int limit) : maxSteps(limit), alpha(initialAlpha)
+		{
+			if (!(alpha >= 0. && alpha < 1.))
+				throw std::invalid_argument("Density mixing must be at least 0 and less than 1.");
+		}
+
+		const int maxSteps;
+
+		double Damping() const { return alpha; }
+
+		bool Check(int step, double energy, bool levelsConverged)
+		{
+			if (!std::isfinite(energy))
+				throw std::domain_error("Non-finite SCF energy.");
+
+			const double change = step == 0 ? 0. : energy - previousEnergy;
+			if (levelsConverged && previousLevelsConverged && std::abs(change) < 1E-11 * std::abs(energy))
+			{
+				converged = true;
+				return true;
+			}
+
+			// Damp sustained oscillation, ignoring reversals that already decay rapidly.
+			// Increase the old-density weight for both spins, leaving the input setting intact.
+			const bool oscillating = change * previousChange < 0. && std::abs(change) > 0.7 * std::abs(previousChange);
+			reversals = oscillating ? reversals + 1 : 0;
+			if (reversals >= 4 && alpha < 0.8)
+			{
+				alpha = std::min(0.8, alpha + 0.1);
+				std::cout << "Oscillating SCF, increasing density mixing to " << alpha << std::endl;
+				reversals = 0;
+			}
+
+			previousChange = change;
+			previousEnergy = energy;
+			previousLevelsConverged = levelsConverged;
+			return false;
+		}
+
+		bool Report() const
+		{
+			if (converged)
+				std::cout << std::endl << "Finished!" << std::endl << std::endl;
+			else
+				std::cout << "SCF did not converge after " << maxSteps << " iterations." << std::endl;
+			return converged;
+		}
+
+	private:
+		double alpha;
+		double previousEnergy = 0.;
+		double previousChange = 0.;
+		int reversals = 0;
+		bool previousLevelsConverged = false;
+		bool converged = false;
+	};
+}
 
 namespace DFT {
 
@@ -57,11 +122,10 @@ namespace DFT {
 
 
 
-	void DFTAtom::CalculateUniformLDA(int Z, int MultigridLevels, double alpha, double MaxR)
+	void DFTAtom::CalculateUniformLDA(int Z, int MultigridLevels, double initialAlpha, double MaxR)
 	{
 		static const double energyErr = 1E-12;
-		static const double totalEnergyErr = 1E-11;
-		const double oneMinusAlpha = 1. - alpha;
+		SCFIteration scf(initialAlpha, 100);
 		const int NumGridNodes = PoissonSolver::GetNumberOfNodes(MultigridLevels);
 		const int NumSteps = NumGridNodes - 1;
 		const double h = MaxR / NumSteps;
@@ -76,8 +140,6 @@ namespace DFT {
 
 		std::vector<Subshell> levels = AufbauPrinciple::GetSubshells(Z);
 		std::sort(levels.begin(), levels.end());
-
-		double Eold = 0;
 
 
 		const double volume = 4. / 3. * M_PI * MaxR * MaxR * MaxR;
@@ -101,10 +163,10 @@ namespace DFT {
 			potential.m_potentialValues[i] = (-Z + UHartree[i]) / realPos + Vexc[i];
 		}
 
-		bool lastTimeConverged = false;
-
-		for (int sp = 0; sp < 100; ++sp)
+		for (int sp = 0; sp < scf.maxSteps; ++sp)
 		{
+			const double alpha = scf.Damping();
+			const double oneMinusAlpha = 1. - alpha;
 			std::cout << "Step: " << sp << std::endl;
 
 			double Eelectronic = 0;
@@ -190,17 +252,13 @@ namespace DFT {
 
 			std::cout << "Etotal = " <<  std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (abs((Eold - Etotal) / Etotal) < totalEnergyErr && reallyConverged && lastTimeConverged)
-			{
-				std::cout << std::endl << "Finished!" << std::endl << std::endl;
-
+			if (scf.Check(sp, Etotal, reallyConverged))
 				break;
-			}
-			Eold = Etotal;
-			lastTimeConverged = reallyConverged;
 
 			std::cout << "********************************************************************************" << std::endl;
 		}
+
+		if (!scf.Report()) return;
 
 		// sort levels by energy, just in case the energy values for levels do not come up as in the expected order (there are exceptions to the aufbau principle, too)
 		std::sort(levels.begin(), levels.end(), [](const auto& val1, const auto& val2) -> bool { return val1.E < val2.E; });
@@ -276,7 +334,7 @@ namespace DFT {
 			}
 			std::cout << level.m_N + 1 << orb[level.m_L] << ": " << std::fixed << std::setprecision(6) << level.E << " Num nodes: " << NumNodes << std::endl;
 
-			for (int i = 0; i < result.size() - 1; ++i)
+			for (std::size_t i = 0; i < result.size(); ++i)
 				newDensity[i] += level.m_nrElectrons * result[i] * result[i];
 
 			Eelectronic += level.m_nrElectrons * level.E;
@@ -327,7 +385,7 @@ namespace DFT {
 
 	void DFTAtom::CalculateNonUniformDensity(std::vector<double>& density, double alpha, double oneMinusAlpha, double deltaGrid, double Rp, int NumGridNodes, Numerov<NumerovFunctionNonUniformGrid>& numerov, std::vector<Subshell>& levels, std::vector<double>& newDensity, double& Eelectronic, double& BottomEnergy, int NumSteps, double MaxR, double h, bool& reallyConverged, double energyErr, bool lda, bool isAlpha)
 	{
-		LoopOverLevels(numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged, energyErr);
+		LoopOverLevels(numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged, energyErr, lda, isAlpha);
 
 		for (int i = 1; i < NumGridNodes; ++i)
 		{
@@ -343,19 +401,17 @@ namespace DFT {
 	}
 
 
-	void DFTAtom::CalculateNonUniformLDA(int Z, int MultigridLevels, double alpha, double MaxR, double deltaGrid)
+	void DFTAtom::CalculateNonUniformLDA(int Z, int MultigridLevels, double initialAlpha, double MaxR, double deltaGrid)
 	{
 		static const double energyErr = 1E-12; 
-		static const double totalEnergyErr = 1E-11;
-
-		const double oneMinusAlpha = 1. - alpha;
+		SCFIteration scf(initialAlpha, 100);
 		
 		const int NumGridNodes = PoissonSolver::GetNumberOfNodes(MultigridLevels);
 
 		const int NumSteps = NumGridNodes - 1;
 		const double Rp = MaxR / (exp(NumSteps * deltaGrid) - 1.);
 
-		std::cout << "Computing atom with Z=" << Z << " using LSD with non-uniform grid" << std::endl;
+		std::cout << "Computing atom with Z=" << Z << " using LDA with non-uniform grid" << std::endl;
 
 		std::vector<double> density(NumGridNodes);
 
@@ -365,8 +421,6 @@ namespace DFT {
 
 		std::vector<Subshell> levels = AufbauPrinciple::GetSubshells(Z);
 		std::sort(levels.begin(), levels.end());
-
-		double Eold = 0;
 
 		const double volume = fourM_PI / 3. * MaxR * MaxR * MaxR;
 		const double constDens = Z / volume;
@@ -391,10 +445,10 @@ namespace DFT {
 			potential.m_potentialValues[i] = (-Z + UHartree[i]) / realPos + Vexc[i];
 		}
 
-		bool lastTimeConverged = false;
-		
-		for (int sp = 0; sp < 100; ++sp)
+		for (int sp = 0; sp < scf.maxSteps; ++sp)
 		{
+			const double alpha = scf.Damping();
+			const double oneMinusAlpha = 1. - alpha;
 			std::cout << "Step: " << sp << std::endl;
 
 			double Eelectronic = 0;
@@ -471,17 +525,13 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (abs((Eold - Etotal) / Etotal) < totalEnergyErr && reallyConverged && lastTimeConverged)
-			{
-				std::cout << std::endl << "Finished!" << std::endl << std::endl;
-
+			if (scf.Check(sp, Etotal, reallyConverged))
 				break;
-			}
-			Eold = Etotal;
-			lastTimeConverged = reallyConverged;
 
 			std::cout << "********************************************************************************" << std::endl;
 		}
+
+		if (!scf.Report()) return;
 
 		// sort levels by energy, just in case the energy values for levels do not come up as in the expected order (there are exceptions to the aufbau principle, too)
 		std::sort(levels.begin(), levels.end(), [](const auto& val1, const auto& val2) -> bool { return val1.E < val2.E; });
@@ -555,7 +605,7 @@ namespace DFT {
 			}
 			std::cout << level.m_N + 1 << orb[level.m_L] << ": " << std::fixed << std::setprecision(6) << level.E << " Num nodes: " << NumNodes << std::endl;
 
-			for (int i = 0; i < result.size() - 1; ++i)
+			for (std::size_t i = 0; i < result.size(); ++i)
 				newDensity[i] += level.m_nrElectrons * result[i] * result[i];
 
 			Eelectronic += level.m_nrElectrons * level.E;
@@ -643,12 +693,10 @@ namespace DFT {
 	// but Schrodinger is solved for different effective potentials
 
 
-	void DFTAtom::CalculateUniformLSDA(int Z, int MultigridLevels, double alpha, double MaxR)
+	void DFTAtom::CalculateUniformLSDA(int Z, int MultigridLevels, double initialAlpha, double MaxR)
 	{
 		static const double energyErr = 1E-12;
-		static const double totalEnergyErr = 1E-11;
-
-		const double oneMinusAlpha = 1. - alpha;
+		SCFIteration scf(initialAlpha, 150);
 		const int NumGridNodes = PoissonSolver::GetNumberOfNodes(MultigridLevels);
 		const int NumSteps = NumGridNodes - 1;
 		const double h = MaxR / NumSteps;
@@ -667,8 +715,6 @@ namespace DFT {
 		int numAlphaElectrons, numBetaElectrons;
 		std::vector<Subshell> levelsAlpha, levelsBeta;
 		InitializeLevels(Z, numAlphaElectrons, numBetaElectrons, levelsAlpha, levelsBeta);
-
-		double Eold = 0;
 
 
 		const double volume = 4. / 3. * M_PI * MaxR * MaxR * MaxR;
@@ -702,10 +748,10 @@ namespace DFT {
 			potentialBeta.m_potentialValues[i] = U + vb[i];
 		}
 
-		bool lastTimeConverged = false;
-
-		for (int sp = 0; sp < 150; ++sp)
+		for (int sp = 0; sp < scf.maxSteps; ++sp)
 		{
+			const double alpha = scf.Damping();
+			const double oneMinusAlpha = 1. - alpha;
 			std::cout << "Step: " << sp << std::endl;
 
 			double Eelectronic = 0;
@@ -818,17 +864,13 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (abs((Eold - Etotal) / Etotal) < totalEnergyErr && reallyConverged1 && reallyConverged2 && lastTimeConverged)
-			{
-				std::cout << std::endl << "Finished!" << std::endl << std::endl;
-
+			if (scf.Check(sp, Etotal, reallyConverged1 && reallyConverged2))
 				break;
-			}
-			Eold = Etotal;
-			lastTimeConverged = reallyConverged1 && reallyConverged2;
 
 			std::cout << "********************************************************************************" << std::endl;
 		}
+
+		if (!scf.Report()) return;
 
 		// sort levels by energy, just in case the energy values for levels do not come up as in the expected order (there are exceptions to the aufbau principle, too)
 		std::sort(levelsAlpha.begin(), levelsAlpha.end(), [](const auto& val1, const auto& val2) -> bool { return val1.E < val2.E; });
@@ -844,12 +886,10 @@ namespace DFT {
 	}
 
 
-	void DFTAtom::CalculateNonUniformLSDA(int Z, int MultigridLevels, double alpha, double MaxR, double deltaGrid)
+	void DFTAtom::CalculateNonUniformLSDA(int Z, int MultigridLevels, double initialAlpha, double MaxR, double deltaGrid)
 	{
 		static const double energyErr = 1E-12;
-		static const double totalEnergyErr = 1E-11;
-
-		const double oneMinusAlpha = 1. - alpha;
+		SCFIteration scf(initialAlpha, 150);
 		const int NumGridNodes = PoissonSolver::GetNumberOfNodes(MultigridLevels);
 		const int NumSteps = NumGridNodes - 1;
 		const double Rp = MaxR / (exp(NumSteps * deltaGrid) - 1.);
@@ -868,8 +908,6 @@ namespace DFT {
 		int numAlphaElectrons, numBetaElectrons;
 		std::vector<Subshell> levelsAlpha, levelsBeta;
 		InitializeLevels(Z, numAlphaElectrons, numBetaElectrons, levelsAlpha, levelsBeta);
-
-		double Eold = 0;
 
 		const double volume = fourM_PI / 3. * MaxR * MaxR * MaxR;
 
@@ -903,10 +941,10 @@ namespace DFT {
 			potentialBeta.m_potentialValues[i] = U + vb[i];
 		}
 
-		bool lastTimeConverged = false;
-
-		for (int sp = 0; sp < 150; ++sp)
+		for (int sp = 0; sp < scf.maxSteps; ++sp)
 		{
+			const double alpha = scf.Damping();
+			const double oneMinusAlpha = 1. - alpha;
 			std::cout << "Step: " << sp << std::endl;
 
 			double Eelectronic = 0;
@@ -997,16 +1035,13 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (abs((Eold - Etotal) / Etotal) < totalEnergyErr && reallyConverged1 && reallyConverged2 && lastTimeConverged)
-			{
-				std::cout << std::endl << "Finished!" << std::endl << std::endl;
+			if (scf.Check(sp, Etotal, reallyConverged1 && reallyConverged2))
 				break;
-			}
-			Eold = Etotal;
-			lastTimeConverged = reallyConverged1 && reallyConverged2;
 
 			std::cout << "********************************************************************************" << std::endl;
 		}
+
+		if (!scf.Report()) return;
 
 		// sort levels by energy, just in case the energy values for levels do not come up as in the expected order (there are exceptions to the aufbau principle, too)
 		std::sort(levelsAlpha.begin(), levelsAlpha.end(), [](const auto& val1, const auto& val2) -> bool { return val1.E < val2.E; });

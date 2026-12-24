@@ -1,5 +1,6 @@
 #include "DFTAtomFrame.h"
 
+#include <exception>
 #include <string>
 #include <thread>
 
@@ -187,12 +188,19 @@ void DFTAtomFrame::OnExecute(wxCommandEvent& WXUNUSED(event))
 		MyStream myStream(bufferStr, bufferStrMutex);
 		RedirectStream redirect(std::cout, myStream);
 
-		if (options.method)
-			//DFT::DFTAtom::CalculateUniformLSDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR);
-			DFT::DFTAtom::CalculateNonUniformLSDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR, options.deltaGrid);
-		else
-			//DFT::DFTAtom::CalculateUniformLDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR);
-			DFT::DFTAtom::CalculateNonUniformLDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR, options.deltaGrid);
+		try
+		{
+			if (options.method)
+				//DFT::DFTAtom::CalculateUniformLSDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR);
+				DFT::DFTAtom::CalculateNonUniformLSDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR, options.deltaGrid);
+			else
+				//DFT::DFTAtom::CalculateUniformLDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR);
+				DFT::DFTAtom::CalculateNonUniformLDA(options.Z, options.MultigridLevels, options.alpha, options.MaxR, options.deltaGrid);
+		}
+		catch (const std::exception& error)
+		{
+			std::cout << "Calculation failed: " << error.what() << std::endl;
+		}
 
 		inExecution = false;
 	});

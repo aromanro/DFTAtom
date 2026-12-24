@@ -14,14 +14,17 @@ namespace DFT {
 	public:
 		static constexpr double b = 20.4562557;
 		static constexpr double b1 = 27.4203609;
+		static constexpr double u = b;
+		static constexpr double u1 = b1;
 	};
 
 	// see https://aip.scitation.org/doi/10.1063/1.4964758
-	class ChachiyoExchCorImprovedParam
+	// Karasiev changes only the 1/rs coefficients, leaving b and b1 on 1/rs^2.
+	class ChachiyoExchCorImprovedParam : public ChachiyoExchCorParam
 	{
 	public:
-		static constexpr double b = 21.7392245;
-		static constexpr double b1 = 28.3559732;
+		static constexpr double u = 21.7392245;
+		static constexpr double u1 = 28.3559732;
 	};
 
 	template<class Params> class ChachiyoExchCor : public ExcCorBase
@@ -44,8 +47,9 @@ namespace DFT {
 			std::vector<double> res;
 			res.reserve(n.size());
 
-			for (const auto ro : n)
+			for (const double density : n)
 			{
+				const double ro = CheckedDensity(density);
 				if (ro < 1E-18)
 				{
 					res.emplace_back(0.);
@@ -53,13 +57,13 @@ namespace DFT {
 				}
 
 				const double rs = pow(3. / (fourM_PI * ro), 1. / 3.);
-				const double bprs = b / rs;
-				const double bprs2 = bprs / rs;
+				const double uprs = Params::u / rs;
+				const double bprs2 = b / rs / rs;
 
 				res.emplace_back(-X1 / rs // exchange
 					// correlation
-					+ a * log(1. + bprs + bprs2)
-					+ a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) / 3.);
+					+ a * log(1. + uprs + bprs2)
+					+ a / (1. + uprs + bprs2) * (uprs + 2. * bprs2) / 3.);
 			}
 
 			return res;
@@ -73,8 +77,9 @@ namespace DFT {
 			std::vector<double> res;
 			res.reserve(n.size());
 
-			for (const auto ro : n)
+			for (const double density : n)
 			{
+				const double ro = CheckedDensity(density);
 				if (ro < 1E-18)
 				{
 					res.emplace_back(0.);
@@ -82,12 +87,12 @@ namespace DFT {
 				}
 
 				const double rs = pow(3. / (fourM_PI * ro), 1. / 3.);				
-				const double bprs = b / rs;
-				const double bprs2 = bprs / rs;
+				const double uprs = Params::u / rs;
+				const double bprs2 = b / rs / rs;
 
 				res.emplace_back(X1 / rs // exchange
 					// correlation
-				    - a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) / 3.);
+				    - a / (1. + uprs + bprs2) * (uprs + 2. * bprs2) / 3.);
 			}
 
 			return res;

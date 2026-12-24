@@ -14,6 +14,7 @@
 *.idb
 *.lastcodeanalysissucceeded
 *.txt
+!/tests/CMakeLists.txt
 *.recipe
 .vs/DFTAtom/v16/.suo
 .vs/DFTAtom/v15/.suo

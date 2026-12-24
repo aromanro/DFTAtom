@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <cassert>
+#include <cstddef>
+#include <stdexcept>
 
 namespace DFT {
 
@@ -47,29 +49,27 @@ namespace DFT {
 			return sum * delta * coef;
 		}
 
+		// Equally spaced samples, including both endpoints. Finish with
+		// Simpson's 1/3 rule when the grid cannot be tiled by 3/8 panels.
 		template<typename T> static T Simpson38(const double delta, const std::vector<T>& values)
 		{
-			assert(values.size() >= 5);
-			assert(values.size() % 2);
+			if (values.size() < 3)
+				throw std::invalid_argument("Simpson quadrature requires at least three samples");
 
-			T sum = values.front() + values.back();
+			const std::size_t intervals = values.size() - 1;
+			const std::size_t remainder = intervals % 3;
+			// A single interval cannot form a panel. Reserve four instead.
+			const std::size_t split = intervals - (remainder == 1 ? 4 : remainder);
 
-			T sum1 = 0;
-			T sum2 = 0;
+			T sum38 = 0;
+			for (std::size_t i = 0; i < split; i += 3)
+				sum38 += values[i] + 3. * (values[i + 1] + values[i + 2]) + values[i + 3];
 
-			const int szm1 = static_cast<int>(values.size()) - 1;
+			T sum13 = 0;
+			for (std::size_t i = split; i < intervals; i += 2)
+				sum13 += values[i] + 4. * values[i + 1] + values[i + 2];
 
-			for (int i = 1; i < szm1; ++i)
-			{
-				if (i % 3 == 0) sum2 += values[i];
-				else sum1 += values[i];
-			}
-
-			sum += 3. * sum1 + 2. * sum2;
-
-			constexpr double coef = 3. / 8.;
-
-			return sum * delta * coef;
+			return delta * ((3. / 8.) * sum38 + (1. / 3.) * sum13);
 		}
 
 		template<typename T> static T Boole(const double delta, const std::vector<T>& values)

@@ -79,8 +79,9 @@ namespace DFT {
 			std::vector<double> res;
 			res.reserve(n.size());
 
-			for (const auto ro : n)
+			for (const double density : n)
 			{
+				const double ro = CheckedDensity(density);
 				if (ro < 1E-18)
 				{
 					res.emplace_back(0.);
@@ -109,8 +110,9 @@ namespace DFT {
 			std::vector<double> res;
 			res.reserve(n.size());
 
-			for (const auto ro : n)
+			for (const double density : n)
 			{
+				const double ro = CheckedDensity(density);
 				if (ro < 1E-18)
 				{
 					res.emplace_back(0.);
@@ -153,8 +155,8 @@ namespace DFT {
 
 			for (int i = 0; i < sz; ++i)
 			{
-				const double roa = std::max(0., na[i]);
-				const double rob = std::max(0., nb[i]);
+				const double roa = CheckedDensity(na[i]);
+				const double rob = CheckedDensity(nb[i]);
 				const double n = roa + rob;
 				if (n < 1E-18)
 				{
@@ -253,8 +255,8 @@ namespace DFT {
 
 			for (int i = 0; i < sz; ++i)
 			{
-				const double roa = std::max(0., na[i]);
-				const double rob = std::max(0., nb[i]);
+				const double roa = CheckedDensity(na[i]);
+				const double rob = CheckedDensity(nb[i]);
 				const double n = roa + rob;
 				if (n < 1E-18)
 				{

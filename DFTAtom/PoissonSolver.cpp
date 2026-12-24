@@ -32,10 +32,14 @@ namespace DFT {
 		m_highBoundary = highBoundary;
 	}
 
-	// Phi[i + 1] - Phi[i - 1] appears for non uniform grid from the first derivative
-	// it's actually from ((Phi[i + 1] - Phi[i]) / h + (Phi[i] - Phi[i - 1]) / h) / 2 =
-	// (h is actually 1) (Phi[i + 1] - Phi[i] + Phi[i] - Phi[i - 1]) * 0.5 = (Phi[i + 1] - Phi[i - 1]) * 0.5
-
+	// Form the second difference before adding the small source on fine grids.
+	// The first derivative term vanishes on a uniform grid (delta = 0).
+	static double Residual(const std::vector<double>& phi, const std::vector<double>& source, size_t i, double delta)
+	{
+		const double left = phi[i - 1] - phi[i];
+		const double right = phi[i + 1] - phi[i];
+		return source[i] + (left + right) - 0.5 * delta * (right - left);
+	}
 
 	double PoissonSolver::GaussSeidel(int lvl)
 	{
@@ -49,12 +53,7 @@ namespace DFT {
 		{
 			const double savePhi = Phi[i];
 
-			// 0.5 comes from the 1 / diagonal term
-			// Phi[i - 1] + Phi[i + 1] from off diagonal for laplaceian
-			// the rest is for the first derivative out of the transform for non uniform grid
-
-			Phi[i] = 0.5 * (Source[i] + Phi[i - 1] + Phi[i + 1]
-				- deltaGridLevel[lvl] * (Phi[i + 1] - Phi[i - 1]) * 0.5); // this is for the non uniform grid
+			Phi[i] += 0.5 * Residual(Phi, Source, i, deltaGridLevel[lvl]);
 
 			const double dif = savePhi - Phi[i];
 			error2 += dif * dif;
@@ -137,20 +136,18 @@ namespace DFT {
 		for (int i = 0; i < Phidst.size(); ++i)
 			Phidst[i] = 0;
 
-		const int lim = static_cast<int>(Sourcedst.size() - 1);
+		// Full weighting uses [1, 2, 1] / 4. The coarse source includes the
+		// squared grid spacing, so doubling the spacing cancels the 1/4.
+		const double delta = deltaGridLevel[lvlm1];
+		const size_t lim = Sourcedst.size() - 1;
+		double left = Residual(Phisrc, Sourcesrc, 1, delta);
 		for (size_t i = 1; i < lim; ++i)
 		{
-			const size_t twoi = 2 * i;
-			const size_t twoim1 = twoi - 1;
-			const size_t twoip1 = twoi + 1;
-
-			// the 'source' is multiplied by delta^2 (delta = h or step, 1 for the non-uniform case)
-			// but that means it needs adjusting the value with 4 when going to a coarser grid - for the source and second derivative
-			// with 2 for the first derivative (2 * 0.5 = 1)
-			const double adjresidual = 4. * (Sourcesrc[twoi] + Phisrc[twoim1] - 2. * Phisrc[twoi] + Phisrc[twoip1])
-				- deltaGridLevel[lvl] * (Phisrc[twoip1] - Phisrc[twoim1]); // for non uniform grid
-
-			Sourcedst[i] = adjresidual;
+			const size_t j = 2 * i;
+			const double center = Residual(Phisrc, Sourcesrc, j, delta);
+			const double right = Residual(Phisrc, Sourcesrc, j + 1, delta);
+			Sourcedst[i] = left + 2. * center + right;
+			left = right;
 		}
 
 		Sourcedst[0] = Sourcedst[lim] = 0; // no residual at boundaries, we know the solution exactly
