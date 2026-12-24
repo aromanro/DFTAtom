@@ -58,8 +58,8 @@ namespace DFT {
 
 				res.emplace_back(-X1 / rs // exchange
 					// correlation
-					+ a * log(1. + bprs + bprs / rs)
-					- a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) * rs / 3.);
+					+ a * log(1. + bprs + bprs2)
+					+ a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) / 3.);
 			}
 
 			return res;
@@ -87,7 +87,7 @@ namespace DFT {
 
 				res.emplace_back(X1 / rs // exchange
 					// correlation
-				    + a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) * rs / 3.);
+				    - a / (1. + bprs + bprs2) * (bprs + 2. * bprs2) / 3.);
 			}
 
 			return res;

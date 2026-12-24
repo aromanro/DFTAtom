@@ -49,7 +49,7 @@ namespace DFT {
 					{
 						int nrElectrons = getMaxNrElectrons(L);
 
-						AdjustForLanthanidesAndActinides(nrElectrons, Z, N, L);
+						AdjustForTransitionMetals(nrElectrons, Z, N, L);
 
 						if (Z - electronCount < nrElectrons)
 							nrElectrons = Z - electronCount;

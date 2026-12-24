@@ -2,6 +2,8 @@
 
 #include <cassert>
 #include <vector>
+#include <algorithm>
+#include <cmath>
 
 #include <sstream>
 
@@ -136,9 +138,9 @@ namespace DFT {
 			const int sz = static_cast<int>(na.size());
 			if (sz != nb.size()) return {};
 			
+			static const double X1_spin = pow(6. / M_PI, aThird);
 			static const double	X1 = pow(3. / (2. * M_PI), 2. * aThird);  // Exchange energy coefficient - see eq 4 NIST, but it's arranged
 			static const double X2 = pow(2., aThird);
-			static const double X12 = X1 * X2;
 			static const double fdd = 4. / (9. * (pow(2., aThird) - 1.));
 
 			std::vector<double> res;
@@ -151,8 +153,8 @@ namespace DFT {
 
 			for (int i = 0; i < sz; ++i)
 			{
-				const double roa = na[i];
-				const double rob = nb[i];
+				const double roa = std::max(0., na[i]);
+				const double rob = std::max(0., nb[i]);
 				const double n = roa + rob;
 				if (n < 1E-18)
 				{
@@ -163,17 +165,15 @@ namespace DFT {
 				}
 
 				const double rs = pow(3. / (fourM_PI * n), aThird); // eq 2 NIST
-				const double rsa = pow(3. / (fourM_PI * roa), aThird); // eq 2 NIST
-				const double rsb = pow(3. / (fourM_PI * rob), aThird); // eq 2 NIST
 
 				const double exp = -X1 / rs; // see eq 4 NIST
 				const double exf = X2 * exp; // see eq 4 NIST but ef = 2^1/3 * ep
 				const double exdif = exf - exp;
 
-				const double exfa = -X12 / rsa;
-				const double exfb = -X12 / rsb;
+				const double exfa = -X1_spin * std::cbrt(roa);
+				const double exfb = -X1_spin * std::cbrt(rob);
 
-				const double zeta = (roa - rob) / n; // eq 3 NIST				
+				const double zeta = std::clamp((roa - rob) / n, -1., 1.); // eq 3 NIST				
 				const double zeta3 = zeta * zeta * zeta;
 				const double zeta4 = zeta3 * zeta;
 
@@ -253,8 +253,8 @@ namespace DFT {
 
 			for (int i = 0; i < sz; ++i)
 			{
-				const double roa = na[i];
-				const double rob = nb[i];
+				const double roa = std::max(0., na[i]);
+				const double rob = std::max(0., nb[i]);
 				const double n = roa + rob;
 				if (n < 1E-18)
 				{
@@ -268,7 +268,7 @@ namespace DFT {
 				const double expd = X1d / rs;
 				const double exfd = X2d * expd;
 
-				const double zeta = (roa - rob) / n;
+				const double zeta = std::clamp((roa - rob) / n, -1., 1.);
 				const double zeta3 = zeta * zeta * zeta;
 				const double zeta4 = zeta3 * zeta;
 
