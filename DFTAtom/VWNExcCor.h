@@ -25,7 +25,7 @@ namespace DFT {
 		static constexpr double AP = 0.0310907; // actually 0.5 * A, because they are originally given in Rydbergs
 		static constexpr double y0P = -0.10498;
 		static constexpr double bP = 3.72744;
-		static constexpr double cP = 12.93532;
+		static constexpr double cP = 12.9352;
 		static constexpr double Y0P = y0P * y0P + bP * y0P + cP;
 
 		// values for 'feromagnetic' variant (useful for LSDA)
