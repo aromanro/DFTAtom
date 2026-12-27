@@ -56,6 +56,9 @@
     <ClInclude Include="DFTAtomFrame.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="GridDefaults.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Options.h">
       <Filter>Header Files</Filter>
     </ClInclude>

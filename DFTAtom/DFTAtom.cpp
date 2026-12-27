@@ -1,5 +1,6 @@
 #include <iostream>
 #include <iomanip>
+#include <array>
 #include <vector>
 #include <algorithm>
 #include <fstream>
@@ -19,6 +20,8 @@ namespace
 {
 	class SCFIteration
 	{
+		using Components = std::array<double, 4>; // kinetic, Hartree, electron-nucleus, exchange-correlation
+
 	public:
 		SCFIteration(double initialAlpha, int limit) : maxSteps(limit), alpha(initialAlpha)
 		{
@@ -30,13 +33,26 @@ namespace
 
 		double Damping() const { return alpha; }
 
-		bool Check(int step, double energy, bool levelsConverged)
+		bool Check(int step, double energy, const Components& components, bool levelsConverged = true)
 		{
 			if (!std::isfinite(energy))
 				throw std::domain_error("Non-finite SCF energy.");
 
+			// Opposing changes can cancel in the total. Check each unrounded term
+			// to one tenth of a microhartree, even for large core energies.
+			constexpr double componentTolerance = 1E-7;
+			bool componentsConverged = true;
+			for (std::size_t i = 0; i < components.size(); ++i)
+			{
+				if (!std::isfinite(components[i]))
+					throw std::domain_error("Non-finite SCF energy component.");
+				if (std::abs(components[i] - previousComponents[i]) >= componentTolerance)
+					componentsConverged = false;
+			}
+
 			const double change = step == 0 ? 0. : energy - previousEnergy;
-			if (levelsConverged && previousLevelsConverged && std::abs(change) < 1E-11 * std::abs(energy))
+			if (levelsConverged && previousLevelsConverged && componentsConverged
+				&& std::abs(change) < 1E-11 * std::abs(energy))
 			{
 				converged = true;
 				return true;
@@ -55,6 +71,7 @@ namespace
 
 			previousChange = change;
 			previousEnergy = energy;
+			previousComponents = components;
 			previousLevelsConverged = levelsConverged;
 			return false;
 		}
@@ -71,6 +88,7 @@ namespace
 	private:
 		double alpha;
 		double previousEnergy = 0.;
+		Components previousComponents{};
 		double previousChange = 0.;
 		int reversals = 0;
 		bool previousLevelsConverged = false;
@@ -252,7 +270,7 @@ namespace DFT {
 
 			std::cout << "Etotal = " <<  std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (scf.Check(sp, Etotal, reallyConverged))
+			if (scf.Check(sp, Etotal, { Ekinetic, -Ehartree, Enuclear, Exc }, reallyConverged))
 				break;
 
 			std::cout << "********************************************************************************" << std::endl;
@@ -383,9 +401,9 @@ namespace DFT {
 	}
 
 
-	void DFTAtom::CalculateNonUniformDensity(std::vector<double>& density, double alpha, double oneMinusAlpha, double deltaGrid, double Rp, int NumGridNodes, Numerov<NumerovFunctionNonUniformGrid>& numerov, std::vector<Subshell>& levels, std::vector<double>& newDensity, double& Eelectronic, double& BottomEnergy, int NumSteps, double MaxR, double h, bool& reallyConverged, double energyErr, bool lda, bool isAlpha)
+	void DFTAtom::CalculateNonUniformDensity(std::vector<double>& density, double alpha, double oneMinusAlpha, double deltaGrid, double Rp, int NumGridNodes, Numerov<NumerovFunctionNonUniformGrid>& numerov, std::vector<Subshell>& levels, std::vector<double>& newDensity, double& Eelectronic, double BottomEnergy, int NumSteps, double energyErr, bool lda, bool isAlpha)
 	{
-		LoopOverLevels(numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged, energyErr, lda, isAlpha);
+		LoopOverLevels(numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, energyErr, lda, isAlpha);
 
 		for (int i = 1; i < NumGridNodes; ++i)
 		{
@@ -457,10 +475,8 @@ namespace DFT {
 
 			Numerov<NumerovFunctionNonUniformGrid> numerov(potential, deltaGrid, MaxR, NumGridNodes);
 			
-			bool reallyConverged = true;
-			double BottomEnergy = -double(Z) * Z - 1.;
-
-			CalculateNonUniformDensity(density, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged, energyErr);
+			const double BottomEnergy = -double(Z) * Z - 1.;
+			CalculateNonUniformDensity(density, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerov, levels, newDensity, Eelectronic, BottomEnergy, NumSteps, energyErr);
 
 			UHartree = poissonSolver.SolvePoissonNonUniform(Z, MaxR, density);
 			//Vexc = DFT::ChachiyoExchCor<DFT::ChachiyoExchCorImprovedParam>::Vexc(density);
@@ -525,7 +541,7 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (scf.Check(sp, Etotal, reallyConverged))
+			if (scf.Check(sp, Etotal, { Ekinetic, -Ehartree, Enuclear, Exc }))
 				break;
 
 			std::cout << "********************************************************************************" << std::endl;
@@ -540,57 +556,13 @@ namespace DFT {
 			std::cout << level.m_N + 1 << orb[level.m_L] << level.m_nrElectrons << " ";
 	}
 
-	void DFTAtom::LoopOverLevels(Numerov<NumerovFunctionNonUniformGrid>& numerov, std::vector<Subshell>& levels, std::vector<double>& newDensity, double& Eelectronic, double& BottomEnergy, int NumSteps, double Rp, double deltaGrid, bool& reallyConverged, double energyErr, bool lda, bool isAlpha)
+	void DFTAtom::LoopOverLevels(Numerov<NumerovFunctionNonUniformGrid>& numerov, std::vector<Subshell>& levels, std::vector<double>& newDensity, double& Eelectronic, double BottomEnergy, int NumSteps, double Rp, double deltaGrid, double energyErr, bool lda, bool isAlpha)
 	{
 		for (auto& level : levels)
 		{
 			const int NumNodes = level.m_N - level.m_L;
+			level.E = numerov.FindEigenvalue(NumSteps, level.m_L, NumNodes, NumSteps, BottomEnergy, 50., energyErr);
 
-			double TopEnergy = 50;
-
-			// locate the interval to search into by using the number of nodes of the wavefunction
-			LocateInterval(numerov, TopEnergy, BottomEnergy, level.m_L, NumSteps, NumNodes, energyErr);
-
-			// ***************************************************************************************************************************
-
-			// locate the solution using the bisection method on the interval found above
-
-			// it's the shooting method, it's supposed to shoot for 'zero' in the origin
-			// sometimes it gets far away (whence the 1E15 comparison below)
-			// the errors are too big, the line with the comment 'now really solve it' shoots from both 'infinity' and zero, matching the solutions in between				
-			// there is another method that could be used, to shoot from both directions and do the match trying to have a fit for the derivative, for now I won't use it
-
-			double delta = numerov.SolveSchrodingerSolutionInZero(NumSteps, level.m_L, BottomEnergy, NumSteps);
-			const bool sgnBottom = delta > 0;
-
-			bool didNotConverge = true;
-			for (int i = 0; i < 500; ++i)
-			{
-				level.E = (TopEnergy + BottomEnergy) / 2;
-
-				delta = numerov.SolveSchrodingerSolutionInZero(NumSteps, level.m_L, level.E, NumSteps);
-				if ((delta > 0) == sgnBottom)
-					BottomEnergy = level.E;
-				else
-					TopEnergy = level.E;
-
-				const double absdelta = abs(delta);
-				if (TopEnergy - BottomEnergy < energyErr && !isnan(absdelta) && absdelta < 1E15)
-				{
-					didNotConverge = false;
-					break;
-				}
-			}
-			level.E = BottomEnergy;
-
-			// ***************************************************************************************************************************
-
-			if (didNotConverge)
-				reallyConverged = false;
-
-			BottomEnergy = level.E - 3; // can happen sometimes to have it lower (see for example W, 4f is higher than 5s) 
-
-			// now really solve it	
 			long int matchPoint;
 			std::vector<double> result = numerov.SolveSchrodingerMatchSolutionCompletely(NumSteps, level.m_L, level.E, NumSteps, matchPoint);
 			NormalizeNonUniform(result, Rp, deltaGrid);
@@ -610,47 +582,6 @@ namespace DFT {
 
 			Eelectronic += level.m_nrElectrons * level.E;
 		}
-	}
-
-
-	void DFTAtom::LocateInterval(Numerov<NumerovFunctionNonUniformGrid>& numerov, double& TopEnergy, double& BottomEnergy, int L, int NumSteps, int NumNodes, double energyErr)
-	{
-		double toe = TopEnergy;
-		double boe = BottomEnergy;
-		double deltaEnergy = toe - boe;
-		while (deltaEnergy > energyErr)
-		{
-			const double E = (toe + boe) / 2;
-
-			int NumNodesCounted;
-			numerov.SolveSchrodingerCountNodes(NumSteps, L, E, NumSteps, NumNodes, NumNodesCounted);
-
-			if (NumNodesCounted > NumNodes)
-				toe = E;
-			else
-				boe = E;
-
-			deltaEnergy = toe - boe;
-		}
-		TopEnergy = toe;
-
-		boe = BottomEnergy;
-		deltaEnergy = toe - boe;
-		while (deltaEnergy > energyErr)
-		{
-			const double E = (toe + boe) / 2;
-
-			int NumNodesCounted;
-			numerov.SolveSchrodingerCountNodes(NumSteps, L, E, NumSteps, NumNodes, NumNodesCounted);
-
-			if (NumNodesCounted < NumNodes)
-				boe = E;
-			else
-				toe = E;
-
-			deltaEnergy = toe - boe;
-		}
-		BottomEnergy = toe;
 	}
 
 
@@ -864,7 +795,7 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (scf.Check(sp, Etotal, reallyConverged1 && reallyConverged2))
+			if (scf.Check(sp, Etotal, { Ekinetic, -Ehartree, Enuclear, Exc }, reallyConverged1 && reallyConverged2))
 				break;
 
 			std::cout << "********************************************************************************" << std::endl;
@@ -953,20 +884,15 @@ namespace DFT {
 
 			Numerov<NumerovFunctionNonUniformGrid> numerovAlpha(potentialAlpha, deltaGrid, MaxR, NumGridNodes);
 
-			bool reallyConverged1 = true;
-			double BottomEnergy = -double(Z) * Z - 1.;
-
-			CalculateNonUniformDensity(densityAlpha, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerovAlpha, levelsAlpha, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged1, energyErr, false, true);
+			const double BottomEnergy = -double(Z) * Z - 1.;
+			CalculateNonUniformDensity(densityAlpha, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerovAlpha, levelsAlpha, newDensity, Eelectronic, BottomEnergy, NumSteps, energyErr, false, true);
 
 			for (int i = 0; i < NumGridNodes; ++i)
 				newDensity[i] = 0;
 
 			Numerov<NumerovFunctionNonUniformGrid> numerovBeta(potentialBeta, deltaGrid, MaxR, NumGridNodes);
 
-			bool reallyConverged2 = true;
-			BottomEnergy = -double(Z) * Z - 1.;
-
-			CalculateNonUniformDensity(densityBeta, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerovBeta, levelsBeta, newDensity, Eelectronic, BottomEnergy, NumSteps, Rp, deltaGrid, reallyConverged2, energyErr, false, false);
+			CalculateNonUniformDensity(densityBeta, alpha, oneMinusAlpha, deltaGrid, Rp, NumGridNodes, numerovBeta, levelsBeta, newDensity, Eelectronic, BottomEnergy, NumSteps, energyErr, false, false);
 
 			for (int i = 1; i < NumGridNodes; ++i)
 				density[i] = densityAlpha[i] + densityBeta[i];
@@ -1035,7 +961,7 @@ namespace DFT {
 
 			std::cout << "Etotal = " << std::fixed << std::setprecision(6) << Etotal << " Ekin = " << std::fixed << std::setprecision(6) << Ekinetic << " Ecoul = " << std::fixed << std::setprecision(6) << -Ehartree << " Eenuc = " << std::fixed << std::setprecision(6) << Enuclear << " Exc = " << std::fixed << std::setprecision(6) << Exc << std::endl;
 
-			if (scf.Check(sp, Etotal, reallyConverged1 && reallyConverged2))
+			if (scf.Check(sp, Etotal, { Ekinetic, -Ehartree, Enuclear, Exc }))
 				break;
 
 			std::cout << "********************************************************************************" << std::endl;

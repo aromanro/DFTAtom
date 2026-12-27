@@ -1,9 +1,11 @@
 #include "Options.h"
+#include "GridDefaults.h"
 
 #include <wx/stdpaths.h> 
 
 Options::Options()
-	: Z(36), MultigridLevels(12), MaxR(10.), deltaGrid(0.001), alpha(0.5), method(0),
+	: Z(36), MultigridLevels(DFT::GridDefaults::Levels), MaxR(DFT::GridDefaults::MaxR),
+	deltaGrid(DFT::GridDefaults::Delta), alpha(0.5), method(0),
 	m_fileconfig(nullptr)
 {
 }
@@ -40,10 +42,10 @@ void Options::Load()
 	if (conf)
 	{		
 		Z = conf->ReadLong("/Z", 36);
-		MultigridLevels = conf->ReadLong("/MultigridLevels", 12);
+		MultigridLevels = conf->ReadLong("/MultigridLevels", DFT::GridDefaults::Levels);
 
-		MaxR = conf->ReadDouble("/MaxR", 10.);
-		deltaGrid = conf->ReadDouble("/deltaGrid", 0.001);
+		MaxR = conf->ReadDouble("/MaxR", DFT::GridDefaults::MaxR);
+		deltaGrid = conf->ReadDouble("/deltaGrid", DFT::GridDefaults::Delta);
 		alpha = conf->ReadDouble("/alpha", 0.5);
 
 		method = conf->ReadLong("/Method", 0);

@@ -48,38 +48,7 @@ namespace DFT {
 			return PhiLevels[0];
 		}
 
-		std::vector<double> SolvePoissonNonUniform(int Z, double maxRadius, const std::vector<double>& density)
-		{
-			auto &Source = SourceLevels[0];
-
-			PoissonSolver::FillRNonuniformR(Source, maxRadius, deltaGrid);
-
-
-			// Poisson equation also applies to the error and residual
-
-			// so we go with the residual instead of the 'charge' and error instead of the real solution when computing at the other levels, whence the += in the code, the 'solution' gets corrected
-			// the equation is Operator(error) = residual (for Poisson the operator is the Laplaceian, for non-uniform it also has a first derivative but still linear)
-
-			// it happens that for our current 'guess' of the solution (zero everywhere except for known boundary values)
-			// we have the residual equal with the 'charge'
-			const double Rp = maxRadius / (exp((static_cast<double>(density.size()) - 1.) * deltaGrid) - 1.);
-			const double delta2grid = deltaGrid * deltaGrid;
-			const double Rp2delta2 = Rp * Rp * delta2grid;
-			const double twodelta = 2. * deltaGrid;
-
-			const double fourM_PIRp2delta2 = fourM_PI * Rp2delta2;
-			const int lim = static_cast<int>(Source.size() - 1);
-			for (int i = 1; i < lim; ++i)
-				// step becomes 1 for the nonuniform grid, so multiplication with delta2 as above disappears from here
-				Source[i] *= fourM_PIRp2delta2 * exp(i * twodelta) * density[i];
-
-			SetBoundaries(0, Z);
-
-			FullCycle(1E-3, 1E-14);
-
-			return PhiLevels[0];
-		}
-
+		std::vector<double> SolvePoissonNonUniform(int Z, double maxRadius, const std::vector<double>& density);
 
 		static void FillR(std::vector<double>& R, double firstR, double lastR);
 		static void FillRNonuniformR(std::vector<double>& R, double lastR, double deltaGrid);
@@ -139,7 +108,7 @@ namespace DFT {
 		double GaussSeidel(int lvl);
 		double IterateGaussSeidel(int lvl, double errorMin, int iterno);
 
-		static void Prolong(const std::vector<double>& Phisrc, std::vector<double>& Phidst);
+		void Prolong(int lvl);
 		void Restrict(int lvl);
 
 
@@ -165,7 +134,7 @@ namespace DFT {
 		std::vector<std::vector<double>> SourceLevels;
 
 		const double deltaGrid; //for nonuniform grid is non zero, for uniform, just let this be zero
-		std::vector<double> deltaGridLevel;
+		std::vector<double> driftByLevel;
 
 		double m_lowBoundary;
 		double m_highBoundary;

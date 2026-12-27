@@ -9,6 +9,7 @@
 #include "DFTAtomApp.h"
 #include "OptionsFrame.h"
 #include "DFTAtomFrame.h"
+#include "GridDefaults.h"
 
 #define ID_Z 101
 #define ID_MULTIGRID 102
@@ -181,14 +182,24 @@ void OptionsFrame::CreateControls()
 	wxStaticLine* line = new wxStaticLine(this, wxID_STATIC, wxDefaultPosition, wxDefaultSize, wxLI_HORIZONTAL);
 	boxSizer->Add(line, 0, wxGROW, 5);
 
-	// bottom box with ok & cancel buttons
+	// Edit only the grid fields. The dialog saves changes on OK.
 	wxBoxSizer *hbox = new wxBoxSizer(wxHORIZONTAL);
+	auto* gridDefaults = new wxButton(this, wxID_ANY, "Grid defaults");
+	gridDefaults->SetToolTip("Reset multigrid levels, maximum radius and delta grid");
+	gridDefaults->Bind(wxEVT_BUTTON, [MultigridCtrl, RCtrl, DeltaCtrl](wxCommandEvent&) {
+		MultigridCtrl->ChangeValue(wxString::Format("%d", DFT::GridDefaults::Levels));
+		RCtrl->ChangeValue(wxString::Format("%g", DFT::GridDefaults::MaxR));
+		DeltaCtrl->ChangeValue(wxString::Format("%g", DFT::GridDefaults::Delta));
+	});
 	
 	wxButton *okButton = new wxButton(this, wxID_OK, "Ok", wxDefaultPosition, wxSize(70, 30));
 	wxButton *closeButton = new wxButton(this, wxID_CANCEL, "Cancel", wxDefaultPosition, wxSize(70, 30));
 
-	hbox->Add(okButton, 1);
-	hbox->Add(closeButton, 1, wxLEFT, 5);
+	hbox->Add(gridDefaults, 0, wxALIGN_CENTER_VERTICAL);
+	hbox->AddStretchSpacer();
+	hbox->Add(okButton, 0);
+	hbox->Add(closeButton, 0, wxLEFT, 5);
 
-	vbox->Add(hbox, 0, wxALIGN_CENTER | wxTOP | wxBOTTOM, 10);
+	vbox->Add(hbox, 0, wxEXPAND | wxALL, 8);
+	vbox->SetSizeHints(this);
 }

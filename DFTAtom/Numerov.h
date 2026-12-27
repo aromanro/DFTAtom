@@ -213,7 +213,7 @@ namespace DFT {
 			double solution = function.GetBoundaryValueZero(position, l);
 			double funcVal = function(l, E, position, 1);
 			double w = (1 - h2p12 * funcVal) * solution;
-			double dw = w; // w(0) = 0
+			double dw = initialDifference(l, E, steps, solution, funcVal);
 
 			bool oldSgn = (solution > 0);
 			nodesCount = 0;
@@ -337,70 +337,188 @@ namespace DFT {
 			return solution;
 		}
 
-		inline std::vector<double> SolveSchrodingerMatchSolutionCompletely(double startPoint, unsigned int l, double E, long int steps, long int& matchPoint)
+		// Select the state by its radial nodes. At the outermost peak the
+		// inward solution is positive. Each node reverses the sign of the
+		// outward solution, and hence the sign of the slope mismatch.
+		double FindEigenvalue(double endPoint, unsigned int l, int nodes, long steps,
+			double lower, double upper, double tolerance)
 		{
-			const long int fullSteps = steps;
-			steps = prepareGrid(startPoint, E, steps);
-			// Leave the unused tail at zero on the original density grid.
-			std::vector<double> Psi(fullSteps + 1, 0.);
+			if (!(lower < upper && tolerance > 0.) || nodes < 0)
+				throw std::invalid_argument("Invalid orbital search interval, node count or tolerance.");
 
-			double position = h * steps;
-			double solution = function.GetBoundaryValueFar(position, E);
-			Psi[steps] = solution;
-			double funcVal = function(l, E, position, steps);
-			const double wprev = (1 - h2p12 * funcVal) * solution;
+			// Far from the root, the node count takes precedence over the slope.
+			const auto below = [nodes](const Match& trial) {
+				if (trial.nodes != nodes) return trial.nodes < nodes;
+				return nodes % 2 == 0 ? trial.mismatch > 0. : trial.mismatch < 0.;
+			};
 
-			position = h * (steps - 1);
-			Psi[static_cast<size_t>(steps) - 1] = solution = function.GetBoundaryValueFar(position, E);
-			funcVal = function(l, E, position, static_cast<size_t>(steps) - 1);
-			double w = (1 - h2p12 * funcVal) * solution;
-			double dw = w - wprev;
+			auto low = shoot(endPoint, l, lower, steps, nullptr);
+			auto high = shoot(endPoint, l, upper, steps, nullptr);
+			if (low.nodes == nodes && low.mismatch == 0.) return lower;
+			if (!below(low) || below(high))
+				throw std::invalid_argument("Energy interval does not bracket the requested orbital.");
 
-			matchPoint = 2;
-			for (long int i = steps - 2; i > 0; --i)
+			while (upper - lower > tolerance)
 			{
-				advance(w, dw, solution, funcVal);
-				position = h * i;
-				funcVal = function(l, E, position, i);
-				Psi[i] = solution = getU(w, funcVal);
-
-				//const double effPotential = function.GetEffectivePotential(l, position, i);				
-				if (solution < Psi[static_cast<size_t>(i) + 1] /*effPotential <= E*/ || abs(solution) > 1E15)
+				const double mid = (lower + upper) * 0.5;
+				if (mid == lower || mid == upper) break;
+				const auto trial = shoot(endPoint, l, mid, steps, nullptr);
+				if (below(trial))
 				{
-					matchPoint = i;
-					break;
+					lower = mid;
+					low = trial;
+				}
+				else
+				{
+					upper = mid;
+					high = trial;
 				}
 			}
+			if (low.nodes != nodes || high.nodes != nodes)
+				throw std::runtime_error("Could not isolate the requested orbital on this grid.");
 
-			// Preserve the inward value even when the match is at the first node.
-			const double inwardMatch = Psi[matchPoint];
+			// Interpolate only between slopes evaluated at the same grid point.
+			if (low.index != high.index) return (lower + upper) * 0.5;
+			return lower + (upper - lower) * (low.mismatch / (low.mismatch - high.mismatch));
+		}
 
-			// Start a new outward sweep from w(0) = 0.
-			Psi[0] = 0.;
-			position = h;
-			Psi[1] = solution = function.GetBoundaryValueZero(position, l);
-			funcVal = function(l, E, position, 1);
-			w = (1 - h2p12 * funcVal) * solution;
-			dw = w;
-
-			for (long int i = 2; i <= matchPoint; ++i)
-			{
-				advance(w, dw, solution, funcVal);
-				position = h * i;
-				funcVal = function(l, E, position, i);
-				Psi[i] = solution = getU(w, funcVal);
-			}
-
-			const double factor = Psi[matchPoint] / inwardMatch;
-			for (long int i = matchPoint + 1; i <= steps; ++i)
-				Psi[i] *= factor;
-
-			return Psi;
+		std::vector<double> SolveSchrodingerMatchSolutionCompletely(double startPoint, unsigned int l, double E, long steps, long& matchPoint)
+		{
+			// Leave the unused tail at zero on the original density grid.
+			std::vector<double> wave;
+			matchPoint = shoot(startPoint, l, E, steps, &wave).index;
+			return wave;
 		}
 
 		NumerovFunction function;
 
 	private:
+		struct Match
+		{
+			long index;
+			int nodes;
+			double mismatch;
+		};
+
+		double initialDifference(unsigned int l, double E, long steps, double y1, double f1) const
+		{
+			const double g1 = h2p12 * f1;
+			if (NumerovFunction::IsUniform() || l >= 2 || steps < 3)
+				return (1. - g1) * y1;
+
+			// For s and p states y(0) = 0 does not imply y''(0) = 0.
+			// Extrapolate y''(0) from nodes 1, 2, 3 with weights 3,-3,1.
+			// Substituting w_i = (1-g_i)y_i in the first two Numerov
+			// equations and eliminating y_3 gives the regular y_2/y_1.
+			const double g2 = h2p12 * function(l, E, 2 * h, 2);
+			const double g3 = h2p12 * function(l, E, 3 * h, 3);
+			const double ratio = (2. + 13. * g1 - (3. + 12. * g1) * g3)
+				/ (1. + 2. * g2 - (3. + 12. * g2) * g3);
+			// advance() will add the curvature at node 1 to this difference.
+			return ((1. - g2) * ratio - 1. - 11. * g1) * y1;
+		}
+
+		// Trial energies need only the three samples around the match. Store
+		// the full solution only for the final sweep at the selected energy.
+		Match shoot(double endPoint, unsigned int l, double E, long fullSteps, std::vector<double>* wave)
+		{
+			long steps = prepareGrid(endPoint, E, fullSteps);
+			// A very stretched mesh can reach 1 - h^2 f/12 <= 0 before
+			// the amplitude cutoff. Omit those unresolved tail intervals
+			// to avoid spurious sign changes in a decaying bound state.
+			if (!NumerovFunction::IsUniform() && E < 0.)
+			{
+				while (steps > 2 && h2p12 * function(l, E, h * steps, steps) >= 1.)
+					--steps;
+			}
+			if (steps < 3 && !wave)
+				throw std::invalid_argument("Derivative matching needs at least three intervals.");
+			if (wave) wave->assign(fullSteps + 1, 0.);
+
+			// Inward sweep. Keep the samples on both sides of the outermost
+			// maximum, before overwriting any of them with the outward sweep.
+			double right = function.GetBoundaryValueFar(h * steps, E);
+			const double wprev = (1. - h2p12 * function(l, E, h * steps, steps)) * right;
+			long m = steps - 1;
+			double inward = function.GetBoundaryValueFar(h * m, E);
+			double funcVal = function(l, E, h * m, m);
+			double w = (1. - h2p12 * funcVal) * inward;
+			double dw = w - wprev;
+			if (wave) (*wave)[steps] = right;
+
+			double left = 0.;
+			const bool uniformJoin = wave && NumerovFunction::IsUniform();
+			while (m > 1)
+			{
+				advance(w, dw, inward, funcVal);
+				funcVal = function(l, E, h * (m - 1), m - 1);
+				left = getU(w, funcVal);
+				// Keep the trial stencil away from node 1. Its centrifugal
+				// Numerov denominator can be nearly zero for f states.
+				if (left < inward || std::abs(left) > 1E15 || m <= (uniformJoin ? 2 : 3))
+					break;
+				if (wave) (*wave)[m] = inward;
+				right = inward;
+				inward = left;
+				--m;
+			}
+			// Retain the original two-interval fallback and uniform-grid join.
+			if (steps == 2)
+			{
+				m = steps;
+				inward = right;
+			}
+			else if (uniformJoin && (left < inward || std::abs(left) > 1E15))
+			{
+				(*wave)[m] = inward;
+				inward = left;
+				--m;
+			}
+
+			double solution = function.GetBoundaryValueZero(h, l);
+			funcVal = function(l, E, h, 1);
+			w = (1 - h2p12 * funcVal) * solution;
+			dw = initialDifference(l, E, steps, solution, funcVal);
+			if (wave) (*wave)[1] = solution;
+
+			int nodes = 0;
+			bool positive = true;
+			double previous = 0.;
+			for (long i = 2; i <= m; ++i)
+			{
+				previous = solution;
+				advance(w, dw, solution, funcVal);
+				funcVal = function(l, E, h * i, i);
+				solution = getU(w, funcVal);
+				if (wave) (*wave)[i] = solution;
+				if (solution != 0. && (solution > 0.) != positive)
+				{
+					++nodes;
+					positive = !positive;
+				}
+			}
+
+			if (wave)
+			{
+				const double factor = solution / inward;
+				if (!std::isfinite(factor))
+					throw std::domain_error("Invalid wavefunction scale at the matching point.");
+				for (long i = m + 1; i <= steps; ++i)
+					(*wave)[i] *= factor;
+				return {m, nodes, 0.};
+			}
+
+			// Both branches use the same uniform coordinate. In u = exp(delta*x/2)*y
+			// the extra term in du/dr cancels once the amplitudes match. Compare
+			// centered slopes by cross multiplication to avoid poles at nodes.
+			advance(w, dw, solution, funcVal);
+			const double next = getU(w, function(l, E, h * (m + 1), m + 1));
+			const double mismatch = ((next - previous) * inward - (right - left) * solution) / (2. * h);
+			if (!std::isfinite(mismatch) || !(inward > 0.))
+				throw std::domain_error("Invalid Numerov solution at the matching point.");
+			return {m, nodes, mismatch};
+		}
+
 		// The potential and the density use the original grid. Truncation can
 		// discard whole intervals, but must never rescale the retained ones.
 		inline long int prepareGrid(double endPoint, double E, long int steps)

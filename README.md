@@ -19,9 +19,25 @@ Additional library: wxWidgets https://wxwidgets.org/.
 
 [![Program video](https://img.youtube.com/vi/0wgJyz-M9mI/0.jpg)](https://youtu.be/0wgJyz-M9mI)
 
+### Radial grid
+
+The default exponential grid uses **12 multigrid levels, a maximum radius of 28 bohr and a grid parameter of 0.0024**. This keeps 4,096 intervals. The larger box captures more of the outer orbitals, while the stronger exponential spacing places more points close to the nucleus.
+
+Existing installations keep their saved settings. In the Options dialog, choose **Grid defaults** and then **OK** to apply these three values without changing the atom, mixing or calculation method.
+
+To refine the grid, keep the same radius and halve the grid parameter for each additional level. For example, use 13 levels with 0.0012 or 14 with 0.0006. See the [accuracy and timing comparison](tests/README.md#radial-grid-comparison).
+
+The Hartree potential on the exponential grid uses a [fourth-order Poisson discretization](tests/README.md#hartree-potential-on-the-exponential-grid). A three-point formula accounts for the change in radial spacing and includes the density at the outer boundary. The multigrid solver still uses the same number of grid points.
+
+### Self-consistency
+
+On both grids, LDA and LSDA require the total energy to change by less than `1e-11` times its magnitude. The kinetic, Hartree, electron–nucleus and exchange–correlation energies must also each change by less than `1e-7` hartree (0.1 microhartree) between iterations. This catches opposing changes that cancel in the total. These tests use unrounded energies. [Grid refinement and SCF convergence](tests/README.md#scf-convergence) address different sources of error.
+
 ### SOME DESCRIPTION
 
-I changed the code to 'shoot' from both 'infinity' and from the nucleus and meet and match the solutions. Still does not work very well for heavy atoms, but for the program purpose it seems to work okish.
+On the exponential grid, the solver integrates from the nucleus and from the outer boundary for each trial energy. It counts radial nodes to select the orbital and matches the two branches near the outermost peak. The transformed function `y(i) = exp(−iδ/2) u(r_i)` is sampled at unit steps in the grid index. Once the values agree, matching the centered slopes of `y` is equivalent to matching the radial derivatives of `u`. The uniform-grid solver still selects the energy by shooting inward to the origin.
+
+The [solver tests](tests/README.md#comparing-the-shooting-methods) include a comparison with exact hydrogen eigenvalues and radial wavefunctions. The example runs below predate derivative matching.
 
 As it's LDA (originally that was the case, now it has LSDA as well) and there is the assumption of spherical symmetry (for non occupied shells you don't really have it except for the 'special' cases when you go with LSDA, for the others there is cylindrical symmetry), it kind of works only for noble gases, but you can get quite ok results for other atoms, too.
 
